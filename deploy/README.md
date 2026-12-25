@@ -51,7 +51,7 @@ Edit `.env` locally. Use the UK sandbox values first:
 - The Dentally app must have patient:read, practitioner:read, practitioner:availability:read, appointment:read and appointment:write scopes as required by the operations enabled.
 - Confirm that `patient:read` returns the `phones` values needed for OTP. Dentally documentation says phone-field visibility depends on token permissions. If the mobile field is not returned, ask Dentally to provision the required contact visibility; the backend will not bypass this.
 - Enter Telnyx API key and sender number for OTP SMS.
-- Generate a long random `MCP_BEARER_TOKEN` and copy the same value into the 3CX agent's `customMcpServers` configuration.
+- Generate a long random `MCP_BEARER_TOKEN` and copy the same value into the 3CX agent's `customMcpServers` configuration. Generate a different long random `OTP_HMAC_SECRET` for signing one-time verification challenges.
 - Set `ALLOW_WRITES=false` initially.
 
 The UK production API base is `https://api.dentally.co/v2` and the production audience is `https://api.dentally.co`. Do not switch to production until sandbox validation and practice sign-off are complete.

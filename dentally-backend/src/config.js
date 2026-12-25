@@ -12,6 +12,7 @@ const schema = z.object({
   DENTALLY_CLIENT_SECRET: z.string().min(1),
   DENTALLY_PRACTICE_ID: z.string().uuid(),
   MCP_BEARER_TOKEN: z.string().min(32),
+  OTP_HMAC_SECRET: z.string().min(32),
   TELNYX_API_KEY: z.string().optional().default(''),
   TELNYX_FROM_NUMBER: z.string().optional().default(''),
   ALLOW_WRITES: z.enum(['true', 'false']).default('false'),

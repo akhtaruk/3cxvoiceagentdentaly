@@ -32,7 +32,7 @@ function purgeExpired() {
 }
 
 function hmac(value) {
-  return createHmac('sha256', config.MCP_BEARER_TOKEN).update(String(value)).digest();
+  return createHmac('sha256', config.OTP_HMAC_SECRET).update(String(value)).digest();
 }
 
 function hashOtp(challengeId, code) {

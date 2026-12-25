@@ -1,11 +1,11 @@
 import { config } from './config.js';
 
-let token = null;
-let tokenExpiresAt = 0;
-let tokenScopes = new Set();
+let cachedToken;
+let expiresAt = 0;
+let grantedScopes = new Set();
 
-async function getToken() {
-  if (token && Date.now() < tokenExpiresAt - 120_000) return token;
+async function accessToken() {
+  if (cachedToken && Date.now() < expiresAt - 120_000) return cachedToken;
 
   const response = await fetch(config.DENTALLY_API_BASE + '/oauth/token', {
     method: 'POST',
@@ -19,30 +19,30 @@ async function getToken() {
     signal: AbortSignal.timeout(10_000)
   });
 
-  if (!response.ok) throw new Error('Dentally OAuth failed: HTTP ' + response.status);
-  const body = await response.json();
-  if (!body.access_token || !body.expires_in) throw new Error('Dentally OAuth response is incomplete');
+  if (!response.ok) throw new Error('Dentally authentication failed with HTTP ' + response.status);
+  const payload = await response.json();
+  if (!payload.access_token || !payload.expires_in) throw new Error('Dentally authentication response was incomplete');
 
-  token = body.access_token;
-  tokenExpiresAt = Date.now() + Number(body.expires_in) * 1000;
-  tokenScopes = new Set(String(body.scope || '').split(/\s+/).filter(Boolean));
-  return token;
+  cachedToken = payload.access_token;
+  expiresAt = Date.now() + Number(payload.expires_in) * 1000;
+  grantedScopes = new Set(String(payload.scope || '').split(/\\s+/).filter(Boolean));
+  return cachedToken;
 }
 
 export async function requireScope(scope) {
-  await getToken();
-  if (!tokenScopes.has(scope)) {
-    throw new Error('Dentally credential is missing required scope: ' + scope);
+  await accessToken();
+  if (!grantedScopes.has(scope)) {
+    throw new Error('Dentally credentials do not include the required scope: ' + scope);
   }
 }
 
 export async function apiRequest(path, { method = 'GET', query = {}, body } = {}) {
   if (!path.startsWith('/') || path.includes('..')) throw new Error('Invalid Dentally API path');
-  const bearer = await getToken();
+  const bearer = await accessToken();
   const url = new URL(config.DENTALLY_API_BASE + path);
 
   for (const [key, value] of Object.entries(query)) {
-    if (Array.isArray(value)) value.forEach(v => url.searchParams.append(key, String(v)));
+    if (Array.isArray(value)) value.forEach(item => url.searchParams.append(key, String(item)));
     else if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
   }
 
@@ -59,76 +59,71 @@ export async function apiRequest(path, { method = 'GET', query = {}, body } = {}
   });
 
   const raw = await response.text();
-  let data = null;
-  try { data = raw ? JSON.parse(raw) : null; } catch { data = { detail: 'Non-JSON response' }; }
+  let payload = null;
+  try { payload = raw ? JSON.parse(raw) : null; }
+  catch { payload = { detail: 'Dentally returned a non-JSON response' }; }
 
   if (!response.ok) {
-    const error = new Error('Dentally API failed: HTTP ' + response.status);
+    const error = new Error('Dentally API failed with HTTP ' + response.status);
     error.status = response.status;
-    error.problem = data;
+    error.problem = payload;
     throw error;
   }
-  return data;
-}
-
-function normalise(value) {
-  return String(value || '').trim().toLocaleLowerCase('en-GB');
-}
-
-function normalisePhone(value) {
-  const digits = String(value || '').replace(/\D/g, '');
-  return digits.length >= 10 ? digits.slice(-10) : digits;
+  return payload;
 }
 
 async function getAllPages(path, query = {}) {
-  const records = [];
+  const rows = [];
   let cursor;
   for (let page = 0; page < 20; page += 1) {
-    const result = await apiRequest(path, { query: { ...query, limit: 100, cursor } });
-    records.push(...(result?.data || []));
-    cursor = result?.meta?.cursor;
-    if (!cursor) return records;
+    const result = await apiRequest(path, {
+      query: { ...query, limit: 100, ...(cursor ? { cursor } : {}) }
+    });
+    rows.push(...(result?.data || []));
+    cursor = result?.meta?.cursor || null;
+    if (!cursor) return rows;
   }
-  throw new Error('Dentally result exceeded the safe pagination limit');
+  throw new Error('Dentally pagination exceeded the safe page limit');
 }
 
-export async function searchPatient({ firstName, lastName, dateOfBirth, callerPhone }) {
+const normaliseName = value => String(value || '').trim().toLocaleLowerCase('en-GB');
+
+function e164Mobile(patient) {
+  const values = (patient.phones || [])
+    .filter(item => item.phone_type === 'mobile')
+    .map(item => item.phone_number_normalized || '')
+    .filter(value => /^\\+[1-9]\\d{7,14}$/.test(value));
+  const unique = [...new Set(values)];
+  return unique.length === 1 ? unique[0] : null;
+}
+
+export async function findPatientForOtp({ firstName, lastName, dateOfBirth }) {
   await requireScope('patient:read');
 
-  // Dentally OR-combines patient search filters. Search by exact DOB only,
-  // then apply exact first/last name and registered telephone matching here.
-  const result = await getAllPages('/patients/search', { date_of_birth: dateOfBirth });
-  const callerDigits = normalisePhone(callerPhone);
-  if (callerDigits.length < 10) return { match_status: 'staff_assistance_required' };
+  // Search filters in Dentally are OR-combined. Search by exact DOB then match
+  // the name locally. Do not return patient data to the voice model here.
+  const rows = await getAllPages('/patients/search', { date_of_birth: dateOfBirth });
+  const matches = rows.filter(patient =>
+    normaliseName(patient.first_name) === normaliseName(firstName) &&
+    normaliseName(patient.last_name) === normaliseName(lastName) &&
+    String(patient.date_of_birth || '').slice(0, 10) === dateOfBirth
+  );
 
-  const matches = result.filter(p => {
-    const nameMatches =
-      normalise(p.first_name) === normalise(firstName) &&
-      normalise(p.last_name) === normalise(lastName) &&
-      String(p.date_of_birth || '').slice(0, 10) === dateOfBirth;
-    const phoneMatches = Array.isArray(p.phones) && p.phones.some(phone => {
-      const saved = normalisePhone(phone.phone_number_normalized || phone.phone_number);
-      return saved.length >= 10 && saved === callerDigits;
-    });
-    return nameMatches && phoneMatches;
-  });
-
-  if (matches.length !== 1) {
-    return { match_status: matches.length === 0 ? 'no_exact_match' : 'multiple_exact_matches' };
-  }
-
+  if (matches.length !== 1) return null;
   const patient = matches[0];
-  if (patient.is_active !== true || patient.is_appointment_booking_prevented === true) {
-    return { match_status: 'staff_assistance_required' };
-  }
+  if (patient.is_active !== true || patient.is_appointment_booking_prevented === true) return null;
 
-  return {
-    match_status: 'exact_match',
-    patient: {
-      id: patient.id,
-      display_name: [patient.first_name, patient.last_name].filter(Boolean).join(' ')
-    }
-  };
+  const mobile = e164Mobile(patient);
+  if (!mobile) return null;
+  return { id: patient.id, mobile };
+}
+
+export async function getPatientForVerification(patientId) {
+  await requireScope('patient:read');
+  const result = await apiRequest('/patients/' + patientId);
+  const patient = result?.data;
+  if (!patient || patient.is_active !== true || patient.is_appointment_booking_prevented === true) return null;
+  return patient;
 }
 
 export async function listPractitioners() {
@@ -146,6 +141,26 @@ export async function listCancellationReasons() {
   return getAllPages('/appointment_cancellation_reasons', { is_active: true });
 }
 
+export async function getPractitionerAvailability({ practitionerId, dateFrom, dateTo }) {
+  await requireScope('practitioner:availability:read');
+
+  const from = new Date(dateFrom + 'T00:00:00Z');
+  const to = new Date(dateTo + 'T00:00:00Z');
+  const days = Math.floor((to - from) / 86_400_000) + 1;
+
+  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || days < 1 || days > 7) {
+    throw new Error('Availability range must be between one and seven days');
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  if (dateFrom < today) throw new Error('Availability dates cannot be in the past');
+
+  return getAllPages('/practitioners/availabilities', {
+    date_from: dateFrom,
+    date_to: dateTo,
+    'practitioner_ids[]': [practitionerId]
+  });
+}
+
 export async function listPatientAppointments({ patientId, from, to }) {
   await requireScope('appointment:read');
   return getAllPages('/appointments', {
@@ -159,25 +174,6 @@ export async function getAppointment(appointmentId) {
   await requireScope('appointment:read');
   const result = await apiRequest('/appointments/' + appointmentId);
   return result?.data || null;
-}
-
-export async function getPractitionerAvailability({ practitionerId, dateFrom, dateTo }) {
-  await requireScope('practitioner:availability:read');
-  const from = new Date(dateFrom + 'T00:00:00Z');
-  const to = new Date(dateTo + 'T00:00:00Z');
-  const days = Math.floor((to - from) / 86_400_000) + 1;
-  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || days < 1 || days > 7) {
-    throw new Error('Availability range must be between 1 and 7 calendar days');
-  }
-  if (dateFrom < new Date().toISOString().slice(0, 10)) {
-    throw new Error('Availability dates must be today or in the future');
-  }
-
-  return getAllPages('/practitioners/availabilities', {
-    date_from: dateFrom,
-    date_to: dateTo,
-    'practitioner_ids[]': [practitionerId]
-  });
 }
 
 export async function createAppointment(payload) {

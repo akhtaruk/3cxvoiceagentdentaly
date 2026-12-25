@@ -5,7 +5,7 @@
 
 appId: YOUR_3CX_SERVICE_PRINCIPAL_CLIENT_ID
 appSecret: YOUR_3CX_SERVICE_PRINCIPAL_API_KEY
-pbxBase: https://YOUR_3CX_FQDN:5001
+pbxBase: https://YOUR_3CX_FQDN
 
 openaiApiKey: YOUR_OPENAI_API_KEY
 openaiModel: gpt-realtime-2.1

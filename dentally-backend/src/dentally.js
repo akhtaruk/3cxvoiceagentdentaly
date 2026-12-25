@@ -2,7 +2,7 @@ import { config } from './config.js';
 
 let cachedToken;
 let expiresAt = 0;
-let grantedScopes = new Set();
+  grantedScopes = new Set(String(payload.scope || '').split(/\s+/).filter(Boolean));
 
 async function accessToken() {
   if (cachedToken && Date.now() < expiresAt - 120_000) return cachedToken;

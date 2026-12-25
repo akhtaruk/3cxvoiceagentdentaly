@@ -25,7 +25,7 @@ async function accessToken() {
 
   cachedToken = payload.access_token;
   expiresAt = Date.now() + Number(payload.expires_in) * 1000;
-  grantedScopes = new Set(String(payload.scope || '').split(/\\s+/).filter(Boolean));
+  grantedScopes = new Set(String(payload.scope || '').split(/\s+/).filter(Boolean));
   return cachedToken;
 }
 
@@ -92,7 +92,7 @@ function e164Mobile(patient) {
   const values = (patient.phones || [])
     .filter(item => item.phone_type === 'mobile')
     .map(item => item.phone_number_normalized || '')
-    .filter(value => /^\\+[1-9]\\d{7,14}$/.test(value));
+    .filter(value => /^\+[1-9]\d{7,14}$/.test(value));
   const unique = [...new Set(values)];
   return unique.length === 1 ? unique[0] : null;
 }
@@ -100,8 +100,8 @@ function e164Mobile(patient) {
 export async function findPatientForOtp({ firstName, lastName, dateOfBirth }) {
   await requireScope('patient:read');
 
-  // Search filters in Dentally are OR-combined. Search by exact DOB then match
-  // the name locally. Do not return patient data to the voice model here.
+  // Search by exact DOB only. Dentally OR-combines multiple search filters,
+  // so first/last names are matched locally before returning a patient ID.
   const rows = await getAllPages('/patients/search', { date_of_birth: dateOfBirth });
   const matches = rows.filter(patient =>
     normaliseName(patient.first_name) === normaliseName(firstName) &&
@@ -113,6 +113,8 @@ export async function findPatientForOtp({ firstName, lastName, dateOfBirth }) {
   const patient = matches[0];
   if (patient.is_active !== true || patient.is_appointment_booking_prevented === true) return null;
 
+  // Dentally may omit contact fields unless the token has the relevant
+  // visibility provision. Missing/ambiguous mobile numbers must fall back to staff.
   const mobile = e164Mobile(patient);
   if (!mobile) return null;
   return { id: patient.id, mobile };
@@ -141,6 +143,17 @@ export async function listCancellationReasons() {
   return getAllPages('/appointment_cancellation_reasons', { is_active: true });
 }
 
+function localDateInPracticeZone(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: config.PRACTICE_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return values.year + '-' + values.month + '-' + values.day;
+}
+
 export async function getPractitionerAvailability({ practitionerId, dateFrom, dateTo }) {
   await requireScope('practitioner:availability:read');
 
@@ -151,8 +164,7 @@ export async function getPractitionerAvailability({ practitionerId, dateFrom, da
   if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || days < 1 || days > 7) {
     throw new Error('Availability range must be between one and seven days');
   }
-  const today = new Date().toISOString().slice(0, 10);
-  if (dateFrom < today) throw new Error('Availability dates cannot be in the past');
+  if (dateFrom < localDateInPracticeZone()) throw new Error('Availability dates cannot be in the past');
 
   return getAllPages('/practitioners/availabilities', {
     date_from: dateFrom,

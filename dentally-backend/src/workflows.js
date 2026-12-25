@@ -115,7 +115,7 @@ function checkSlotFits(startTime, durationMinutes, windows, practitionerId) {
 
 async function activePractitionerAndReason(practitionerId, reasonId) {
   const [practitioners, reasons] = await Promise.all([listPractitioners(), listAppointmentReasons()]);
-  const practitioner = practitioners.find(item => item.id === practitionerId && item.is_active === true);
+  const practitioner = practitioners.find(item => item.id === practitionerId);
   const reason = reasons.find(item => item.id === reasonId && item.is_active === true);
   if (!practitioner) throw new Error('The selected practitioner is not active at this practice');
   if (!reason) throw new Error('The selected appointment reason is not active at this practice');
@@ -221,7 +221,7 @@ export async function confirmPatientVerification({ challengeId, code }) {
 
 export async function practitionersForVoice() {
   const rows = await listPractitioners();
-  return rows.filter(item => item.is_active === true).map(item => ({
+  return rows.map(item => ({
     id: item.id,
     name: item.name || 'Practitioner',
     site_id: item.site_id || null,

@@ -1,0 +1,28 @@
+# Copy to the official 3CX Agentic Call Control repository:
+# examples/openai-realtime/config.yaml
+#
+# Replace every placeholder locally. Do not commit this file with real secrets.
+
+appId: YOUR_3CX_SERVICE_PRINCIPAL_CLIENT_ID
+appSecret: YOUR_3CX_SERVICE_PRINCIPAL_API_KEY
+pbxBase: https://YOUR_3CX_FQDN:5001
+
+openaiApiKey: YOUR_OPENAI_API_KEY
+openaiModel: gpt-realtime-2.1
+openaiInputTranscriptionModel: none
+
+agentProfile: dentally-overflow
+companyName: YOUR_PRACTICE_NAME
+agentName: Sarah
+initialGreeting: "Hello, thank you for calling YOUR_PRACTICE_NAME. Our reception team is currently helping other callers. I am the practice's virtual receptionist. How may I help?"
+
+speakOnRouteFailure: true
+routeFailureUserReply: "I am unable to connect you just now. Please hold while I try reception."
+
+customMcpServers:
+  - name: Dentally
+    url: http://127.0.0.1:8080/mcp
+    auth:
+      type: bearer
+      token: REPLACE_WITH_THE_SAME_MCP_BEARER_TOKEN_AS_BACKEND
+    enabled: true

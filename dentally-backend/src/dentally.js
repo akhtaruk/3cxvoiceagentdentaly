@@ -7,7 +7,7 @@ let tokenScopes = new Set();
 async function getToken() {
   if (token && Date.now() < tokenExpiresAt - 120_000) return token;
 
-  const response = await fetch(`${config.DENTALLY_API_BASE}/oauth/token`, {
+  const response = await fetch(config.DENTALLY_API_BASE + '/oauth/token', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -19,7 +19,7 @@ async function getToken() {
     signal: AbortSignal.timeout(10_000)
   });
 
-  if (!response.ok) throw new Error(`Dentally OAuth failed: HTTP ${response.status}`);
+  if (!response.ok) throw new Error('Dentally OAuth failed: HTTP ' + response.status);
   const body = await response.json();
   if (!body.access_token || !body.expires_in) throw new Error('Dentally OAuth response is incomplete');
 
@@ -29,17 +29,17 @@ async function getToken() {
   return token;
 }
 
-async function requireScope(scope) {
+export async function requireScope(scope) {
   await getToken();
   if (!tokenScopes.has(scope)) {
-    throw new Error(`Dentally credential is missing required scope: ${scope}`);
+    throw new Error('Dentally credential is missing required scope: ' + scope);
   }
 }
 
 export async function apiRequest(path, { method = 'GET', query = {}, body } = {}) {
   if (!path.startsWith('/') || path.includes('..')) throw new Error('Invalid Dentally API path');
   const bearer = await getToken();
-  const url = new URL(`${config.DENTALLY_API_BASE}${path}`);
+  const url = new URL(config.DENTALLY_API_BASE + path);
 
   for (const [key, value] of Object.entries(query)) {
     if (Array.isArray(value)) value.forEach(v => url.searchParams.append(key, String(v)));
@@ -49,7 +49,7 @@ export async function apiRequest(path, { method = 'GET', query = {}, body } = {}
   const response = await fetch(url, {
     method,
     headers: {
-      authorization: `Bearer ${bearer}`,
+      authorization: 'Bearer ' + bearer,
       'content-type': 'application/json',
       'Dentally-API-Version': config.DENTALLY_API_VERSION,
       'X-Practice-Id': config.DENTALLY_PRACTICE_ID
@@ -63,7 +63,7 @@ export async function apiRequest(path, { method = 'GET', query = {}, body } = {}
   try { data = raw ? JSON.parse(raw) : null; } catch { data = { detail: 'Non-JSON response' }; }
 
   if (!response.ok) {
-    const error = new Error(`Dentally API failed: HTTP ${response.status}`);
+    const error = new Error('Dentally API failed: HTTP ' + response.status);
     error.status = response.status;
     error.problem = data;
     throw error;
@@ -71,45 +71,94 @@ export async function apiRequest(path, { method = 'GET', query = {}, body } = {}
   return data;
 }
 
-export async function searchPatient({ firstName, lastName, dateOfBirth }) {
+function normalise(value) {
+  return String(value || '').trim().toLocaleLowerCase('en-GB');
+}
+
+function normalisePhone(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+async function getAllPages(path, query = {}) {
+  const records = [];
+  let cursor;
+  for (let page = 0; page < 20; page += 1) {
+    const result = await apiRequest(path, { query: { ...query, limit: 100, cursor } });
+    records.push(...(result?.data || []));
+    cursor = result?.meta?.cursor;
+    if (!cursor) return records;
+  }
+  throw new Error('Dentally result exceeded the safe pagination limit');
+}
+
+export async function searchPatient({ firstName, lastName, dateOfBirth, callerPhone }) {
   await requireScope('patient:read');
-  // Dentally applies the supplied search filters as OR conditions. Therefore
-  // enforce an exact name + date-of-birth match locally before returning an ID.
-  const result = await apiRequest('/patients/search', {
-    query: { first_name: firstName, last_name: lastName, date_of_birth: dateOfBirth, limit: 100 }
+
+  // Dentally OR-combines patient search filters. Search by exact DOB only,
+  // then apply exact first/last name and registered telephone matching here.
+  const result = await getAllPages('/patients/search', { date_of_birth: dateOfBirth });
+  const callerDigits = normalisePhone(callerPhone);
+  if (callerDigits.length < 10) return { match_status: 'staff_assistance_required' };
+
+  const matches = result.filter(p => {
+    const nameMatches =
+      normalise(p.first_name) === normalise(firstName) &&
+      normalise(p.last_name) === normalise(lastName) &&
+      String(p.date_of_birth || '').slice(0, 10) === dateOfBirth;
+    const phoneMatches = Array.isArray(p.phones) && p.phones.some(phone => {
+      const saved = normalisePhone(phone.phone_number_normalized || phone.phone_number);
+      return saved.length >= 10 && saved === callerDigits;
+    });
+    return nameMatches && phoneMatches;
   });
-  const normal = value => String(value || '').trim().toLocaleLowerCase('en-GB');
-  const matches = (result?.data || []).filter(p =>
-    normal(p.first_name) === normal(firstName) &&
-    normal(p.last_name) === normal(lastName) &&
-    String(p.date_of_birth || '').slice(0, 10) === dateOfBirth
-  );
 
   if (matches.length !== 1) {
     return { match_status: matches.length === 0 ? 'no_exact_match' : 'multiple_exact_matches' };
   }
-  const p = matches[0];
+
+  const patient = matches[0];
+  if (patient.is_active !== true || patient.is_appointment_booking_prevented === true) {
+    return { match_status: 'staff_assistance_required' };
+  }
+
   return {
     match_status: 'exact_match',
-    patient: { id: p.id, display_name: [p.first_name, p.last_name].filter(Boolean).join(' ') }
+    patient: {
+      id: patient.id,
+      display_name: [patient.first_name, patient.last_name].filter(Boolean).join(' ')
+    }
   };
 }
 
 export async function listPractitioners() {
   await requireScope('practitioner:read');
-  return apiRequest('/practitioners', { query: { is_active: true, limit: 100 } });
+  return getAllPages('/practitioners', { is_active: true });
 }
 
 export async function listAppointmentReasons() {
   await requireScope('appointment:read');
-  return apiRequest('/appointment_reasons', { query: { is_active: true, limit: 100 } });
+  return getAllPages('/appointment_reasons', { is_active: true });
+}
+
+export async function listCancellationReasons() {
+  await requireScope('appointment:read');
+  return getAllPages('/appointment_cancellation_reasons', { is_active: true });
 }
 
 export async function listPatientAppointments({ patientId, from, to }) {
   await requireScope('appointment:read');
-  return apiRequest('/appointments', {
-    query: { patient_id: patientId, start_time_from: from, start_time_to: to, limit: 100 }
+  return getAllPages('/appointments', {
+    patient_id: patientId,
+    start_time_from: from,
+    start_time_to: to
   });
+}
+
+export async function getAppointment(appointmentId) {
+  await requireScope('appointment:read');
+  const result = await apiRequest('/appointments/' + appointmentId);
+  return result?.data || null;
 }
 
 export async function getPractitionerAvailability({ practitionerId, dateFrom, dateTo }) {
@@ -120,8 +169,14 @@ export async function getPractitionerAvailability({ practitionerId, dateFrom, da
   if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || days < 1 || days > 7) {
     throw new Error('Availability range must be between 1 and 7 calendar days');
   }
-  return apiRequest('/practitioners/availabilities', {
-    query: { date_from: dateFrom, date_to: dateTo, 'practitioner_ids[]': [practitionerId], limit: 100 }
+  if (dateFrom < new Date().toISOString().slice(0, 10)) {
+    throw new Error('Availability dates must be today or in the future');
+  }
+
+  return getAllPages('/practitioners/availabilities', {
+    date_from: dateFrom,
+    date_to: dateTo,
+    'practitioner_ids[]': [practitionerId]
   });
 }
 
@@ -132,12 +187,13 @@ export async function createAppointment(payload) {
 
 export async function updateAppointment(appointmentId, payload) {
   await requireScope('appointment:write');
-  return apiRequest(`/appointments/${appointmentId}`, { method: 'PATCH', body: payload });
+  return apiRequest('/appointments/' + appointmentId, { method: 'PATCH', body: payload });
 }
 
 export async function cancelAppointment(appointmentId, cancellationReasonId) {
   await requireScope('appointment:write');
-  return apiRequest(`/appointments/${appointmentId}/cancel`, {
-    method: 'POST', body: { cancellation_reason_id: cancellationReasonId }
+  return apiRequest('/appointments/' + appointmentId + '/cancel', {
+    method: 'POST',
+    body: { cancellation_reason_id: cancellationReasonId }
   });
 }

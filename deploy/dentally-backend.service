@@ -1,0 +1,21 @@
+[Unit]
+Description=Dentally AI Receptionist MCP Backend
+After=network.target
+
+[Service]
+Type=simple
+User=YOUR_SERVICE_USER
+Group=YOUR_SERVICE_GROUP
+WorkingDirectory=/opt/3cxvoiceagentdentaly/dentally-backend
+EnvironmentFile=/opt/3cxvoiceagentdentaly/dentally-backend/.env
+ExecStart=/usr/bin/node /opt/3cxvoiceagentdentaly/dentally-backend/src/server.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/3cxvoiceagentdentaly/dentally-backend
+
+[Install]
+WantedBy=multi-user.target

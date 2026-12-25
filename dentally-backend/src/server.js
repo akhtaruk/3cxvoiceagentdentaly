@@ -41,10 +41,15 @@ function matchesBearer(value) {
 }
 
 function authenticate(req, res, next) {
-  const match = String(req.get('authorization') || '').match(/^Bearer\\s+(.+)$/i);
+  const match = String(req.get('authorization') || '').match(/^Bearer\s+(.+)$/i);
   if (!match || !matchesBearer(match[1])) return res.status(401).json({ error: 'unauthorised' });
   next();
 }
+
+const validPracticeDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
+  const parsed = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}, 'Date must be a valid calendar date in YYYY-MM-DD format');
 
 function asTool(fn) {
   return async args => {
@@ -79,7 +84,7 @@ function makeServer() {
     inputSchema: {
       firstName: z.string().min(1).max(80),
       lastName: z.string().min(1).max(80),
-      dateOfBirth: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/)
+      dateOfBirth: validPracticeDate,
     }
   }, asTool(requestPatientVerification));
 
@@ -87,7 +92,7 @@ function makeServer() {
     description: 'Confirm the one-time code sent to the patient mobile stored in Dentally. Only after success use the returned patient_reference for appointment information or changes.',
     inputSchema: {
       challengeId: z.string().uuid(),
-      code: z.string().regex(/^\\d{6}$/)
+      code: z.string().regex(/^\d{6}$/)
     }
   }, asTool(confirmPatientVerification));
 
@@ -106,8 +111,8 @@ function makeServer() {
     inputSchema: {
       practitionerId: z.string().uuid(),
       reasonId: z.string().uuid(),
-      dateFrom: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
-      dateTo: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/)
+      dateFrom: validPracticeDate,
+      dateTo: validPracticeDate
     }
   }, asTool(findSlotsForVoice));
 

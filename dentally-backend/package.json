@@ -1,6 +1,6 @@
 {
   "name": "dentally-ai-receptionist-backend",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js"
+    "dev": "node --watch src/server.js",
+    "check": "node --check src/server.js && node --check src/dentally.js && node --check src/workflows.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

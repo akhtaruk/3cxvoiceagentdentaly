@@ -1,7 +1,6 @@
 import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { config, writesEnabled } from './config.js';
 import {
-  apiRequest,
   findPatientForOtp,
   getPatientForVerification,
   listPractitioners,
@@ -70,9 +69,16 @@ function appointmentDuration(reasonId) {
 }
 
 function localDateOfIso(value) {
-  const match = String(value).match(/^(\\d{4}-\\d{2}-\\d{2})T/);
-  if (!match) throw new Error('Appointment time must be an ISO date-time');
-  return match[1];
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) throw new Error('Appointment time must be an ISO date-time');
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: config.PRACTICE_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(date);
+  const fields = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return fields.year + '-' + fields.month + '-' + fields.day;
 }
 
 function toUtc(value) {

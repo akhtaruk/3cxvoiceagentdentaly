@@ -388,7 +388,7 @@ export async function prepareCancellation({ patientReference, appointmentId, can
   if (!['Pending', 'Confirmed'].includes(appointment.state)) throw new Error('This appointment must be handled by reception staff');
 
   const reasons = await listCancellationReasons();
-  const reason = reasons.find(item => item.id === cancellationReasonId && item.is_active === true);
+  const reason = reasons.find(item => item.id === cancellationReasonId);
   if (!reason) throw new Error('Cancellation reason could not be verified');
 
   const token = await issueAction('cancellation', {
